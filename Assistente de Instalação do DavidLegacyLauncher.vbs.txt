@@ -1,0 +1,361 @@
+Option Explicit
+
+Dim fso, shell, destino, respPasta, respPermissao
+Dim pyExe, pywExe, javaExe, logPath
+Dim arqPy, arqCs, arqBat, caminhoCs, caminhoExe, cscPath, rc
+
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set shell = CreateObject("WScript.Shell")
+
+Sub LogMsg(msg)
+    On Error Resume Next
+    If logPath <> "" Then
+        Dim ts
+        Set ts = fso.OpenTextFile(logPath, 8, True)
+        ts.WriteLine Now & " | " & msg
+        ts.Close
+    End If
+    On Error GoTo 0
+End Sub
+
+Function EncontrarPython()
+    Dim candidatos, item, localApp, progFiles, progFiles86
+    Dim oReg, regPaths, regPath, arrSubKeys, subKey, installPath, exeTeste
+    Const HKCU = &H80000001
+    Const HKLM = &H80000002
+
+    localApp = shell.ExpandEnvironmentStrings("%LocalAppData%")
+    progFiles = shell.ExpandEnvironmentStrings("%ProgramFiles%")
+    progFiles86 = shell.ExpandEnvironmentStrings("%ProgramFiles(x86)%")
+
+    On Error Resume Next
+    Set oReg = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\default:StdRegProv")
+    regPaths = Array( _
+        Array(HKCU, "SOFTWARE\Python\PythonCore"), _
+        Array(HKLM, "SOFTWARE\Python\PythonCore"), _
+        Array(HKLM, "SOFTWARE\WOW6432Node\Python\PythonCore") _
+    )
+
+    For Each regPath In regPaths
+        oReg.EnumKey regPath(0), regPath(1), arrSubKeys
+        If IsArray(arrSubKeys) Then
+            For Each subKey In arrSubKeys
+                installPath = ""
+                oReg.GetStringValue regPath(0), regPath(1) & "\" & subKey & "\InstallPath", "", installPath
+                If installPath <> "" Then
+                    If Right(installPath, 1) <> "\" Then installPath = installPath & "\"
+                    exeTeste = installPath & "python.exe"
+                    If fso.FileExists(exeTeste) Then
+                        EncontrarPython = exeTeste
+                        On Error GoTo 0
+                        Exit Function
+                    End If
+                End If
+            Next
+        End If
+    Next
+
+    candidatos = Array( _
+        localApp & "\Programs\Python\Python313\python.exe", _
+        localApp & "\Programs\Python\Python312\python.exe", _
+        localApp & "\Programs\Python\Python311\python.exe", _
+        progFiles & "\Python313\python.exe", _
+        progFiles & "\Python312\python.exe", _
+        progFiles86 & "\Python313\python.exe", _
+        "C:\Python313\python.exe", _
+        "C:\Python312\python.exe" _
+    )
+
+    For Each item In candidatos
+        If fso.FileExists(item) Then
+            EncontrarPython = item
+            On Error GoTo 0
+            Exit Function
+        End If
+    Next
+
+    Dim execObj, linhaSaida
+    Set execObj = shell.Exec("cmd /c where python 2>nul")
+    Do While Not execObj.StdOut.AtEndOfStream
+        linhaSaida = Trim(execObj.StdOut.ReadLine())
+        If linhaSaida <> "" And InStr(1, linhaSaida, "WindowsApps", vbTextCompare) = 0 Then
+            If fso.FileExists(linhaSaida) Then
+                EncontrarPython = linhaSaida
+                On Error GoTo 0
+                Exit Function
+            End If
+        End If
+    Loop
+
+    On Error GoTo 0
+    EncontrarPython = ""
+End Function
+
+Function EncontrarJava()
+    Dim javaHome, bases, base, subFolder, exeTeste
+    javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
+    If javaHome <> "" And Left(javaHome, 1) <> "%" Then
+        exeTeste = fso.BuildPath(javaHome, "bin\java.exe")
+        If fso.FileExists(exeTeste) Then
+            EncontrarJava = exeTeste
+            Exit Function
+        End If
+    End If
+
+    bases = Array( _
+        shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\Eclipse Adoptium", _
+        shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\Java", _
+        shell.ExpandEnvironmentStrings("%ProgramFiles(x86)%") & "\Java", _
+        shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\Microsoft", _
+        shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\Zulu", _
+        shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\BellSoft" _
+    )
+
+    On Error Resume Next
+    For Each base In bases
+        If fso.FolderExists(base) Then
+            For Each subFolder In fso.GetFolder(base).SubFolders
+                exeTeste = fso.BuildPath(subFolder.Path, "bin\java.exe")
+                If fso.FileExists(exeTeste) Then
+                    EncontrarJava = exeTeste
+                    On Error GoTo 0
+                    Exit Function
+                End If
+            Next
+        End If
+    Next
+
+    Dim execObj, linhaSaida
+    Set execObj = shell.Exec("cmd /c where java 2>nul")
+    Do While Not execObj.StdOut.AtEndOfStream
+        linhaSaida = Trim(execObj.StdOut.ReadLine())
+        If linhaSaida <> "" And fso.FileExists(linhaSaida) Then
+            EncontrarJava = linhaSaida
+            On Error GoTo 0
+            Exit Function
+        End If
+    Loop
+
+    On Error GoTo 0
+    EncontrarJava = ""
+End Function
+
+Function EncontrarCompiladorCSharp()
+    Dim winDir, caminhos, c
+    winDir = shell.ExpandEnvironmentStrings("%WinDir%")
+    caminhos = Array( _
+        winDir & "\Microsoft.NET\Framework64\v4.0.30319\csc.exe", _
+        winDir & "\Microsoft.NET\Framework\v4.0.30319\csc.exe" _
+    )
+    For Each c In caminhos
+        If fso.FileExists(c) Then
+            EncontrarCompiladorCSharp = c
+            Exit Function
+        End If
+    Next
+    EncontrarCompiladorCSharp = ""
+End Function
+
+destino = fso.BuildPath(shell.SpecialFolders("Desktop"), "David Legacy Launcher")
+respPasta = InputBox("Pasta de instalacao do David Legacy Launcher:", "Caminho", destino)
+If Trim(respPasta) = "" Then WScript.Quit
+destino = Trim(respPasta)
+
+respPermissao = MsgBox("Criar os arquivos do David Legacy Launcher em:" & vbCrLf & destino, vbYesNo + vbQuestion, "Permissao")
+If respPermissao <> vbYes Then WScript.Quit
+
+On Error Resume Next
+If Not fso.FolderExists(destino) Then fso.CreateFolder destino
+If Err.Number <> 0 Then
+    MsgBox "Erro ao criar pasta: " & Err.Description, vbCritical, "Erro"
+    WScript.Quit
+End If
+On Error GoTo 0
+
+logPath = fso.BuildPath(destino, "install_log.txt")
+LogMsg "Inicio da instalacao em " & destino
+
+javaExe = EncontrarJava()
+If javaExe = "" Then
+    LogMsg "Java nao encontrado. Tentando winget..."
+    rc = shell.Run("cmd /c winget install -e --id EclipseAdoptium.Temurin.8.JRE --accept-source-agreements --accept-package-agreements", 0, True)
+    LogMsg "winget Java rc=" & rc
+    javaExe = EncontrarJava()
+    If javaExe = "" Then
+        MsgBox "Java nao encontrado automaticamente. Baixe o Temurin 8/17 em adoptium.net para rodar o Minecraft.", vbExclamation, "Aviso Java"
+    End If
+Else
+    LogMsg "Java encontrado: " & javaExe
+End If
+
+pyExe = EncontrarPython()
+If pyExe = "" Then
+    LogMsg "Python nao encontrado. Tentando winget..."
+    rc = shell.Run("cmd /c winget install -e --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements", 0, True)
+    LogMsg "winget Python rc=" & rc
+    pyExe = EncontrarPython()
+    If pyExe = "" Then
+        MsgBox "Python nao encontrado. Instale o Python 3.12/3.13 para rodar o DavidLegacyLauncher.py.", vbCritical, "Erro Python"
+        WScript.Quit
+    End If
+Else
+    LogMsg "Python encontrado: " & pyExe
+End If
+
+pywExe = Replace(pyExe, "python.exe", "pythonw.exe", 1, -1, vbTextCompare)
+If Not fso.FileExists(pywExe) Then pywExe = pyExe
+
+' 1. DavidLegacyLauncher.py (<= 1.5.2 + antigas)
+Set arqPy = fso.OpenTextFile(fso.BuildPath(destino, "DavidLegacyLauncher.py"), 2, True)
+arqPy.WriteLine "import os, sys, ssl, subprocess, threading, tkinter as tk"
+arqPy.WriteLine "from tkinter import messagebox, ttk"
+arqPy.WriteLine "try:"
+arqPy.WriteLine "    ssl._create_default_https_context = ssl._create_unverified_context"
+arqPy.WriteLine "except Exception:"
+arqPy.WriteLine "    pass"
+arqPy.WriteLine "def garantir_mclib():"
+arqPy.WriteLine "    try:"
+arqPy.WriteLine "        import minecraft_launcher_lib"
+arqPy.WriteLine "        return minecraft_launcher_lib"
+arqPy.WriteLine "    except ImportError:"
+arqPy.WriteLine "        py_exec = sys.executable.replace('pythonw.exe', 'python.exe')"
+arqPy.WriteLine "        if not os.path.exists(py_exec): py_exec = sys.executable"
+arqPy.WriteLine "        cf = 0x08000000 if sys.platform == 'win32' else 0"
+arqPy.WriteLine "        subprocess.check_call([py_exec, '-m', 'pip', 'install', '--quiet', 'minecraft-launcher-lib'], creationflags=cf)"
+arqPy.WriteLine "        import minecraft_launcher_lib"
+arqPy.WriteLine "        return minecraft_launcher_lib"
+arqPy.WriteLine "mclib = garantir_mclib()"
+arqPy.WriteLine "def parse_rel(v):"
+arqPy.WriteLine "    p = v.split('.')"
+arqPy.WriteLine "    if not all(x.isdigit() for x in p): return None"
+arqPy.WriteLine "    n = [int(x) for x in p]"
+arqPy.WriteLine "    while len(n) < 3: n.append(0)"
+arqPy.WriteLine "    return tuple(n[:3])"
+arqPy.WriteLine "def permitido(v):"
+arqPy.WriteLine "    t = v.get('type', '')"
+arqPy.WriteLine "    if t in ('old_beta', 'old_alpha'): return True"
+arqPy.WriteLine "    if t == 'release':"
+arqPy.WriteLine "        r = parse_rel(v.get('id', ''))"
+arqPy.WriteLine "        return r is not None and r <= (1, 5, 2)"
+arqPy.WriteLine "    return False"
+arqPy.WriteLine "def iniciar():"
+arqPy.WriteLine "    nick = entry_nick.get().strip() or 'Player'"
+arqPy.WriteLine "    ver = combo_versao.get()"
+arqPy.WriteLine "    btn.config(state='disabled', text='Preparando...')"
+arqPy.WriteLine "    def worker():"
+arqPy.WriteLine "        try:"
+arqPy.WriteLine "            mc_dir = mclib.utils.get_minecraft_directory()"
+arqPy.WriteLine "            os.makedirs(mc_dir, exist_ok=True)"
+arqPy.WriteLine "            mclib.install.install_minecraft_version(ver, mc_dir)"
+arqPy.WriteLine "            opcoes = {'username': nick, 'uuid': '00000000-0000-0000-0000-000000000000', 'token': ''}"
+arqPy.WriteLine "            cmd = mclib.command.get_minecraft_command(ver, mc_dir, opcoes)"
+arqPy.WriteLine "            cf = 0x08000000 if sys.platform == 'win32' else 0"
+arqPy.WriteLine "            subprocess.Popen(cmd, creationflags=cf)"
+arqPy.WriteLine "        except Exception as e:"
+arqPy.WriteLine "            app.after(0, lambda: messagebox.showerror('Erro', str(e)))"
+arqPy.WriteLine "        finally:"
+arqPy.WriteLine "            app.after(0, lambda: btn.config(state='normal', text='Jogar'))"
+arqPy.WriteLine "    threading.Thread(target=worker, daemon=True).start()"
+arqPy.WriteLine "app = tk.Tk()"
+arqPy.WriteLine "app.title('David Legacy Launcher')"
+arqPy.WriteLine "app.geometry('520x300')"
+arqPy.WriteLine "app.configure(bg='#1e1f22')"
+arqPy.WriteLine "tk.Label(app, text='David Legacy Launcher', font=('Arial', 16, 'bold'), fg='white', bg='#1e1f22').pack(pady=16)"
+arqPy.WriteLine "entry_nick = tk.Entry(app, width=26)"
+arqPy.WriteLine "entry_nick.insert(0, 'Player')"
+arqPy.WriteLine "entry_nick.pack(pady=6)"
+arqPy.WriteLine "fallback = ['1.5.2', '1.4.7', '1.2.5', '1.0', 'b1.7.3', 'a1.2.6']"
+arqPy.WriteLine "try:"
+arqPy.WriteLine "    lista = [v['id'] for v in mclib.utils.get_version_list() if permitido(v)]"
+arqPy.WriteLine "    versoes = lista if lista else fallback"
+arqPy.WriteLine "except Exception:"
+arqPy.WriteLine "    versoes = fallback"
+arqPy.WriteLine "combo_versao = ttk.Combobox(app, values=versoes, state='readonly', width=23)"
+arqPy.WriteLine "combo_versao.set('1.5.2' if '1.5.2' in versoes else versoes[0])"
+arqPy.WriteLine "combo_versao.pack(pady=6)"
+arqPy.WriteLine "btn = tk.Button(app, text='Jogar', bg='#f1c40f', fg='black', font=('Arial', 12, 'bold'), command=iniciar)"
+arqPy.WriteLine "btn.pack(pady=18, ipadx=18, ipady=4)"
+arqPy.WriteLine "app.mainloop()"
+arqPy.Close
+
+' 2. DavidLegacyLauncher.exe (WinExe sem CMD com busca dinamica de pythonw.exe)
+caminhoCs = fso.BuildPath(shell.ExpandEnvironmentStrings("%TEMP%"), "DavidLegacyLauncher_Stub.cs")
+caminhoExe = fso.BuildPath(destino, "DavidLegacyLauncher.exe")
+
+Set arqCs = fso.OpenTextFile(caminhoCs, 2, True)
+arqCs.WriteLine "using System;"
+arqCs.WriteLine "using System.Diagnostics;"
+arqCs.WriteLine "using System.IO;"
+arqCs.WriteLine "using System.Windows.Forms;"
+arqCs.WriteLine "namespace DavidLegacyLauncherApp {"
+arqCs.WriteLine "    static class Program {"
+arqCs.WriteLine "        static string ResolverPythonw() {"
+arqCs.WriteLine "            string[] candidatos = {"
+arqCs.WriteLine "                @""" & pywExe & ""","
+arqCs.WriteLine "                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ""Programs\\Python\\Python313\\pythonw.exe""),"
+arqCs.WriteLine "                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ""Programs\\Python\\Python312\\pythonw.exe""),"
+arqCs.WriteLine "                ""C:\\Python313\\pythonw.exe"","
+arqCs.WriteLine "                ""pythonw.exe"""
+arqCs.WriteLine "            };"
+arqCs.WriteLine "            foreach (string c in candidatos) {"
+arqCs.WriteLine "                if (c == ""pythonw.exe"" || File.Exists(c)) return c;"
+arqCs.WriteLine "            }"
+arqCs.WriteLine "            return ""pythonw.exe"";"
+arqCs.WriteLine "        }"
+arqCs.WriteLine "        [STAThread]"
+arqCs.WriteLine "        static void Main() {"
+arqCs.WriteLine "            try {"
+arqCs.WriteLine "                string baseDir = AppDomain.CurrentDomain.BaseDirectory;"
+arqCs.WriteLine "                string scriptPy = Path.Combine(baseDir, ""DavidLegacyLauncher.py"");"
+arqCs.WriteLine "                if (!File.Exists(scriptPy)) {"
+arqCs.WriteLine "                    MessageBox.Show(""Arquivo nao encontrado: "" + scriptPy, ""David Legacy Launcher"", MessageBoxButtons.OK, MessageBoxIcon.Error);"
+arqCs.WriteLine "                    return;"
+arqCs.WriteLine "                }"
+arqCs.WriteLine "                ProcessStartInfo psi = new ProcessStartInfo {"
+arqCs.WriteLine "                    FileName = ResolverPythonw(),"
+arqCs.WriteLine "                    Arguments = ""\"""" + scriptPy + ""\"""","
+arqCs.WriteLine "                    WorkingDirectory = baseDir,"
+arqCs.WriteLine "                    UseShellExecute = false,"
+arqCs.WriteLine "                    CreateNoWindow = true"
+arqCs.WriteLine "                };"
+arqCs.WriteLine "                Process.Start(psi);"
+arqCs.WriteLine "            } catch (Exception ex) {"
+arqCs.WriteLine "                MessageBox.Show(ex.Message, ""David Legacy Launcher"", MessageBoxButtons.OK, MessageBoxIcon.Error);"
+arqCs.WriteLine "            }"
+arqCs.WriteLine "        }"
+arqCs.WriteLine "    }"
+arqCs.WriteLine "}"
+arqCs.Close
+
+cscPath = EncontrarCompiladorCSharp()
+If cscPath = "" Then
+    LogMsg "csc.exe nao encontrado"
+    MsgBox "Compilador csc.exe nao encontrado no Windows.", vbCritical, "Erro"
+    WScript.Quit
+End If
+
+rc = shell.Run("cmd /c """"" & cscPath & """ /nologo /target:winexe /out:""" & caminhoExe & """ /r:System.Windows.Forms.dll """ & caminhoCs & """ > """ & destino & "\csc_error.txt"" 2>&1""", 0, True)
+LogMsg "csc rc=" & rc
+If fso.FileExists(caminhoCs) Then fso.DeleteFile caminhoCs, True
+
+If Not fso.FileExists(caminhoExe) Then
+    Dim errTxt
+    errTxt = ""
+    If fso.FileExists(destino & "\csc_error.txt") Then
+        errTxt = fso.OpenTextFile(destino & "\csc_error.txt", 1).ReadAll()
+    End If
+    MsgBox "Falha ao gerar DavidLegacyLauncher.exe (codigo " & rc & "):" & vbCrLf & errTxt, vbCritical, "Erro de Compilacao"
+    WScript.Quit
+End If
+
+' 3. DavidLegacyLauncher.bat
+Set arqBat = fso.OpenTextFile(fso.BuildPath(destino, "DavidLegacyLauncher.bat"), 2, True)
+arqBat.WriteLine "@echo off"
+arqBat.WriteLine "cd /d ""%~dp0"""
+arqBat.WriteLine "start """" ""DavidLegacyLauncher.exe"""
+arqBat.WriteLine "exit"
+arqBat.Close
+
+LogMsg "Concluido com sucesso."
+MsgBox "3 arquivos criados em:" & vbCrLf & destino & vbCrLf & "Veja install_log.txt se precisar diagnosticar.", vbInformation, "David Legacy Launcher"
+shell.Run "explorer.exe """ & destino & """"
